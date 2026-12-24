@@ -109,6 +109,8 @@ class NeuraRoadsPipeline:
 
         self._frame_idx = 0
         self._last_lane: Optional[LaneResult] = None
+        self._last_tracks: Optional[list] = None
+        self._det_dt = 0.0
         self._last_bev: Optional[np.ndarray] = None
         if frame_size is not None:
             self._init_size(frame_size)
@@ -158,20 +160,31 @@ class NeuraRoadsPipeline:
         dt = (1.0 / self.frame_rate) if dt is None else max(1e-3, dt)
         self._frame_idx += 1
 
-        # 1) Detection + tracking
-        with self.perf.stage("detect"):
-            detections = self.detector.detect(frame) if self.detector is not None else []
-        with self.perf.stage("track"):
-            tracks = self.tracker.update(detections, frame)
+        # 1) Detection + tracking (cadence-controlled: on skipped frames the
+        #    last tracks - with their distance/speed - are reused, and the
+        #    elapsed time is accumulated so the next speed update uses the
+        #    true interval between measurements).
+        self._det_dt += dt
+        run_det = (self._frame_idx % self.det_every == 0) or self._last_tracks is None
+        if run_det:
+            with self.perf.stage("detect"):
+                detections = self.detector.detect(frame) if self.detector is not None else []
+            with self.perf.stage("track"):
+                tracks = self.tracker.update(detections, frame)
+        else:
+            tracks = self._last_tracks
 
         # 2) Distance + speed
         with self.perf.stage("distance"):
-            if self.distance is not None:
+            if self.distance is not None and run_det:
                 self.distance.estimate(tracks)
         with self.perf.stage("speed"):
             # Mask detected vehicles out of the ego optical-flow ROI.
             ego_speed = self.speed.update_ego(frame, dt, [o.box for o in tracks])
-            self.speed.estimate(tracks, dt)
+            if run_det:
+                self.speed.estimate(tracks, self._det_dt)
+                self._det_dt = 0.0
+        self._last_tracks = tracks
 
         # 3) Lane detection (cadence-controlled, reuse between)
         with self.perf.stage("lane"):
@@ -241,6 +254,8 @@ class NeuraRoadsPipeline:
             self.distance.reset()
         self._frame_idx = 0
         self._last_lane = None
+        self._last_tracks = None
+        self._det_dt = 0.0
         self._last_bev = None
 
     def warmup(self) -> None:

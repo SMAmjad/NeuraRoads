@@ -1,7 +1,7 @@
 {
     // --- NeuraRoads: force VSCode to use and auto-activate the project venv ---
-    // The interpreter that ships this project lives in ./venv (Python 3.12,
-    // CUDA 12.1 torch). Do NOT point this at the old, broken ./.venv.
+    // The interpreter that ships this project lives in ./venv (Python 3.14,
+    // CUDA 13 torch cu130).
     "python.defaultInterpreterPath": "${workspaceFolder}\\venv\\Scripts\\python.exe",
 
     // Auto-activate the venv in every new integrated terminal.

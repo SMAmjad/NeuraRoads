@@ -8,7 +8,7 @@
 
 # Root of the dataset. Absolute path is used so training works regardless of
 # the current working directory. Edit only if you move data/datasets.
-path: I:/Projects/A.I M.L/NeuraRoads/data/datasets
+path: E:/AIML/NeuraRoads/data/datasets
 
 train: images/train      # 20,000 images
 val: images/val          # 2,000 images

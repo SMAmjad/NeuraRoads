@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # =============================================================================
 # NeuraRoads ADAS - .gitignore
 # =============================================================================
@@ -49,7 +48,10 @@ Thumbs.db
 
 # Keep the VSCode workspace settings that wire up the venv.
 !.vscode/settings.json
-=======
+
+# =============================================================================
+# Standard Python template (GitHub)
+# =============================================================================
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
@@ -268,4 +270,3 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
->>>>>>> 984cd830bde636833813bbd6d65d61f8886ea216

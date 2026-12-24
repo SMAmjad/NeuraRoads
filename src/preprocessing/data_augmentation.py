@@ -42,13 +42,15 @@ def build_transform():
             A.HueSaturationValue(hue_shift_limit=10, sat_shift_limit=25, val_shift_limit=20, p=0.5),
             A.OneOf([  # weather / low-light realism
                 A.RandomRain(blur_value=3, brightness_coefficient=0.9, p=1.0),
-                A.RandomFog(fog_coef_lower=0.1, fog_coef_upper=0.3, p=1.0),
+                A.RandomFog(fog_coef_range=(0.1, 0.3), p=1.0),
                 A.RandomShadow(p=1.0),
-                A.GaussNoise(var_limit=(10, 50), p=1.0),
+                # Albumentations 2.x: std as a fraction of 255 (== old var 10..50).
+                A.GaussNoise(std_range=(0.012, 0.028), p=1.0),
             ], p=0.5),
             A.MotionBlur(blur_limit=5, p=0.2),
-            A.ShiftScaleRotate(shift_limit=0.06, scale_limit=0.1, rotate_limit=5,
-                               border_mode=cv2.BORDER_CONSTANT, p=0.5),
+            # ShiftScaleRotate is deprecated in Albumentations 2.x -> Affine.
+            A.Affine(translate_percent=(-0.06, 0.06), scale=(0.9, 1.1), rotate=(-5, 5),
+                     border_mode=cv2.BORDER_CONSTANT, p=0.5),
         ],
         bbox_params=A.BboxParams(format="yolo", label_fields=["class_ids"], min_visibility=0.3),
     )

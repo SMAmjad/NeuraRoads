@@ -41,16 +41,18 @@ python src/preprocessing/frame_extractor.py --source clip.mp4 --fps 2
 
 ---
 
-## 3. Training (from scratch)
+## 3. Training (COCO fine-tune)
 
 ```powershell
-python src/training/train_yolo.py                       # full schedule (150 epochs)
+python src/training/train_yolo.py                       # COCO fine-tune (60 epochs, early stop)
+python src/training/train_yolo.py --scratch             # random init instead
 python src/training/train_yolo.py --epochs 50 --batch 8 # faster / low VRAM
 python src/training/train_yolo.py --device cpu          # CPU (slow)
 python src/training/train_yolo.py --resume              # resume last run
 ```
 
-- Weights: `models/trained/neuraroads_yolov8m/weights/best.pt`.
+- Weights: `models/trained/neuraroads_yolov8s_coco/weights/best.pt`.
+- If the dataset is on a slow HDD, train from a copy on an SSD: `--data <copy>/data.yaml`.
 - On the 6 GB GPU, if you hit CUDA OOM, lower `--batch` (8 → 4).
 - Tune everything in `src/training/hyperparameters.yaml`.
 

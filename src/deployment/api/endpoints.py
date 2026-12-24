@@ -23,6 +23,7 @@ import cv2
 import numpy as np
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
+from starlette.background import BackgroundTask
 
 from utils.config_loader import resolve_path
 from utils.logger import get_logger
@@ -64,16 +65,20 @@ def config(request: Request) -> Dict[str, Any]:
 
 
 @router.post("/infer/image")
-async def infer_image(request: Request, file: UploadFile = File(...)) -> Response:
+def infer_image(request: Request, file: UploadFile = File(...)) -> Response:
     """Annotate one uploaded image and return it as PNG."""
-    data = await file.read()
+    data = file.file.read()
     arr = np.frombuffer(data, np.uint8)
     frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if frame is None:
         raise HTTPException(status_code=400, detail="Could not decode image.")
     pipe = _pipeline(request)
-    annotated, _ = pipe.process_frame(frame, 1.0 / 30.0)
-    pipe.reset()  # single image -> no temporal carry-over
+    # The shared pipeline is stateful (tracker, smoothing): serialise access so
+    # concurrent requests never interleave frames.
+    with request.app.state.gpu_lock:
+        pipe.reset()  # single image -> no temporal carry-over
+        annotated, _ = pipe.process_frame(frame, 1.0 / 30.0)
+        pipe.reset()
     ok, buf = cv2.imencode(".png", annotated)
     if not ok:
         raise HTTPException(status_code=500, detail="Encoding failed.")
@@ -81,7 +86,7 @@ async def infer_image(request: Request, file: UploadFile = File(...)) -> Respons
 
 
 @router.post("/infer/video")
-async def infer_video(request: Request, file: UploadFile = File(...)) -> FileResponse:
+def infer_video(request: Request, file: UploadFile = File(...)) -> FileResponse:
     """Annotate an uploaded video and return the resulting MP4."""
     from pipeline.realtime_pipeline import RealtimePipeline
 
@@ -96,14 +101,21 @@ async def infer_video(request: Request, file: UploadFile = File(...)) -> FileRes
     overlay = getattr(request.app.state, "overlay", None)
 
     try:
-        rt = RealtimePipeline(overlay=overlay, allow_no_detector=allow_no_detector)
-        rt.run(source=str(tmp_in), output_path=str(out_path), show_preview=False)
+        # One video at a time on the GPU (6 GB VRAM); each run gets a fresh,
+        # stateful pipeline so tracks never leak between uploads.
+        with request.app.state.gpu_lock:
+            rt = RealtimePipeline(overlay=overlay, allow_no_detector=allow_no_detector)
+            rt.run(source=str(tmp_in), output_path=str(out_path), show_preview=False,
+                   save_metrics=False)
     except Exception as exc:
         log.error("API video inference failed: {}", exc)
+        out_path.unlink(missing_ok=True)
         raise HTTPException(status_code=500, detail=f"Inference failed: {exc}")
     finally:
         tmp_in.unlink(missing_ok=True)
 
     if not out_path.is_file():
         raise HTTPException(status_code=500, detail="No output produced.")
-    return FileResponse(str(out_path), media_type="video/mp4", filename=out_path.name)
+    # Delete the annotated file once it has been streamed to the client.
+    return FileResponse(str(out_path), media_type="video/mp4", filename=out_path.name,
+                        background=BackgroundTask(out_path.unlink, missing_ok=True))

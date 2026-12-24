@@ -1,6 +1,6 @@
 """Download the pretrained YOLOP lane-detection model (drivable area + lane lines).
 
-The OBJECT DETECTOR is trained from scratch, so nothing is downloaded for it.
+The OBJECT DETECTOR fine-tunes from COCO weights that train_yolo.py fetches itself.
 This script fetches the deep lane model that powers the robust primary branch of
 the hybrid lane detector: **YOLOP** (trained on BDD100K - day/night/rain/city/
 highway), which segments the drivable area and lane lines in one ONNX pass and
@@ -83,7 +83,7 @@ def main() -> int:
     args = parser.parse_args()
 
     wdir = _weights_dir()
-    log.info("Object detector: trained FROM SCRATCH (no download needed).")
+    log.info("Object detector: COCO weights are fetched by train_yolo.py (not here).")
     log.info("YOLOP lane models expected under: {}", wdir)
     for name in _YOLOP_URLS:
         log.info("  {} present: {}", name, (wdir / name).is_file())

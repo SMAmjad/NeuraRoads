@@ -19,7 +19,7 @@ device:
   cudnn_benchmark: true
 
 detector:
-  # Smallest model for the Nano. From-scratch YOLOv8n weights are exported
+  # Smallest model for the Nano. YOLOv8n (COCO fine-tune) weights are exported
   # separately (train_yolo can train n as well). Falls back to whatever exists.
   architecture: "yolov8n"
   weights: "models/trained/neuraroads_yolov8n/weights/best.pt"

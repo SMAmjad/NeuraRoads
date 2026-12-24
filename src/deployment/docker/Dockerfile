@@ -1,5 +1,5 @@
 # =============================================================================
-# NeuraRoads ADAS - inference API container (CUDA 12.1)
+# NeuraRoads ADAS - inference API container (CUDA 13)
 # -----------------------------------------------------------------------------
 # Serves the FastAPI inference service on GPU. Build from the PROJECT ROOT:
 #
@@ -9,31 +9,32 @@
 #
 # Requires the NVIDIA Container Toolkit on the host for `--gpus all`.
 # =============================================================================
-FROM nvidia/cuda:12.1.0-cudnn8-runtime-ubuntu22.04
+FROM nvidia/cuda:13.0.0-cudnn-runtime-ubuntu24.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     NO_ALBUMENTATIONS_UPDATE=1 \
-    PYTHONPATH=/app/src
+    PYTHONPATH=/app/src \
+    PATH=/opt/venv/bin:$PATH
 
 # System deps: python + OpenCV runtime libs (libGL/glib for cv2).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        python3.10 python3-pip python3.10-dev \
+        python3 python3-pip python3-venv \
         libgl1 libglib2.0-0 ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
-    && ln -sf /usr/bin/python3.10 /usr/bin/python
+    && python3 -m venv /opt/venv
 
 WORKDIR /app
 
-# Install PyTorch (CUDA 12.1) first, then the rest, then reconcile OpenCV.
+# Install PyTorch (CUDA 13, cu130) first, then the rest, then reconcile OpenCV.
 COPY requirements.txt /app/requirements.txt
 RUN python -m pip install --upgrade pip \
-    && pip install torch==2.5.1+cu121 torchvision==0.20.1+cu121 \
-        --index-url https://download.pytorch.org/whl/cu121 \
+    && pip install torch==2.14.1+cu130 torchvision==0.29.1+cu130 \
+        --index-url https://download.pytorch.org/whl/cu130 \
     && pip install -r requirements.txt \
     && pip uninstall -y opencv-python opencv-python-headless \
-    && pip install --no-cache-dir opencv-python-headless==4.10.0.84
+    && pip install --no-cache-dir opencv-python-headless==4.14.0.94
 
 # Project source + configs + assets.
 COPY src /app/src

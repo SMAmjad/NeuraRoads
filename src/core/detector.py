@@ -1,6 +1,6 @@
 """YOLOv8 object detector wrapper (Ultralytics backend).
 
-Loads the from-scratch-trained NeuraRoads model and runs detection, returning a
+Loads the trained NeuraRoads model and runs detection, returning a
 list of :class:`Detection` objects with human-readable class names (never raw
 indices). Automatically selects the fastest available backend file
 (TensorRT ``.engine`` > ONNX ``.onnx`` > PyTorch ``.pt``) and honours the
@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
-from utils.config_loader import resolve_device, resolve_path
+from utils.config_loader import ort_session, resolve_device, resolve_path
 from utils.logger import get_logger
 
 log = get_logger(__name__)
@@ -104,14 +104,9 @@ class Detector:
         try:
             import onnxruntime as ort
 
-            avail = ort.get_available_providers()
-            providers = (["CUDAExecutionProvider", "CPUExecutionProvider"]
-                         if "cuda" in self.device and "CUDAExecutionProvider" in avail
-                         else ["CPUExecutionProvider"])
             so = ort.SessionOptions()
             so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            self._ort_sess = ort.InferenceSession(str(self.weights_path), sess_options=so,
-                                                  providers=providers)
+            self._ort_sess = ort_session(self.weights_path, self.device, so)
             self._ort_in = self._ort_sess.get_inputs()[0].name
             self._ort_fp16 = "float16" in str(self._ort_sess.get_inputs()[0].type)
             self.use_ort = True

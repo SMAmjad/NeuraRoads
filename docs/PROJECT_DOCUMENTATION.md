@@ -29,11 +29,11 @@ frames; an adaptive-quality controller lowers cadence if FPS drops.
 
 | Area | Choice | Why |
 |------|--------|-----|
-| Detector | **YOLOv8m from scratch** | Highest accuracy of the realtime options; client accepted 30–40 FPS. Trained with no COCO weights per requirement. |
+| Detector | **YOLOv8s** | Best accuracy/speed fit for a 6 GB GTX 1660 SUPER. The shipped weights were trained from scratch (150 epochs, mAP50 0.43); the default recipe is now a COCO fine-tune, which is still to be run. |
 | Tracker | **ByteTrack** | Near-zero overhead (no appearance net), strong ID stability in traffic — best fit for the FPS budget. |
 | Distance | **Pinhole + known heights** | Robust monocular metric distance; blended with a flat-road ground model and per-track smoothing. |
 | Speed | **Distance-derivative + Kalman** | Smooth per-object range rate → absolute speed; ego speed from road optical flow. No extra sensor. |
-| Lane | **Hybrid (UFLDv2 + classical + smoothing)** | Deep net for curves/night when weights present; robust classical fallback (colour + edges + road-edge) always available; temporal Kalman prevents flicker/false warnings. |
+| Lane | **Hybrid (YOLOP + classical + smoothing)** | YOLOP (BDD100K) drivable-area + lane-line segmentation is the primary; UFLDv2 is selectable; the classical CV detector is the automatic fallback; temporal smoothing prevents flicker/false warnings. |
 | BEV | **Metric projection from calibration** | Object placement from distance + lateral `(x-cx)·d/fx`; more robust than a fragile homography. |
 
 ---

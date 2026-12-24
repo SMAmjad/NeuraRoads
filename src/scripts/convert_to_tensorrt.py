@@ -72,7 +72,7 @@ def main() -> int:
 
     imgsz = args.imgsz or int(cfg["detector"].get("imgsz", 640))
     device = _device_arg(resolve_device(cfg.get("device")))
-    arch = cfg["detector"].get("architecture", "yolov8m")
+    arch = cfg["detector"].get("architecture", "yolov8s")
 
     export_kwargs = dict(format="engine", imgsz=imgsz, device=device,
                          half=args.half, int8=args.int8, workspace=args.workspace,

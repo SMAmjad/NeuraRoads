@@ -1,18 +1,21 @@
-"""Train the NeuraRoads YOLOv8 detector FROM SCRATCH on the 10-class dataset.
+"""Train the NeuraRoads YOLOv8 detector on the 10-class dataset.
 
-No pretrained COCO weights are used: the model is instantiated from the
-architecture YAML (random init) and trained on ``data/annotations/data.yaml``.
-All hyperparameters come from ``src/training/hyperparameters.yaml`` and may be
-overridden on the command line.
+By default the model is FINE-TUNED from COCO-pretrained weights
+(``pretrained: true`` in ``hyperparameters.yaml`` -> ``<architecture>.pt``),
+which converges far faster and reaches much higher accuracy than random init.
+Set ``pretrained: false`` (or pass ``--scratch``) to train from the
+architecture YAML with random weights instead. All hyperparameters come from
+``src/training/hyperparameters.yaml`` and may be overridden on the command line.
 
 Usage::
 
-    python src/training/train_yolo.py                 # full run (150 epochs)
+    python src/training/train_yolo.py                 # COCO fine-tune (default)
+    python src/training/train_yolo.py --scratch       # random init
     python src/training/train_yolo.py --epochs 50 --batch 8
     python src/training/train_yolo.py --resume        # resume last run
     python src/training/train_yolo.py --device cpu     # force CPU
 
-Output: ``models/trained/neuraroads_yolov8m/weights/best.pt``.
+Output: ``models/trained/<name>/weights/best.pt`` (name from hyperparameters.yaml).
 """
 from __future__ import annotations
 
@@ -118,7 +121,7 @@ def to_ultralytics_device(device_str: str) -> Any:
 
 def build_train_args(hyp: Dict[str, Any], args: argparse.Namespace, device: Any) -> Dict[str, Any]:
     """Assemble the keyword args passed to ``YOLO.train`` from hyp + CLI."""
-    data_path = resolve_path(hyp.get("data", "data/annotations/data.yaml"))
+    data_path = resolve_path(args.data or hyp.get("data", "data/annotations/data.yaml"))
     train_args: Dict[str, Any] = {
         "data": str(data_path),
         "epochs": args.epochs if args.epochs is not None else hyp.get("epochs", 150),
@@ -128,7 +131,7 @@ def build_train_args(hyp: Dict[str, Any], args: argparse.Namespace, device: Any)
         "workers": hyp.get("workers", 8),
         "seed": hyp.get("seed", 42),
         "deterministic": hyp.get("deterministic", True),
-        "pretrained": hyp.get("pretrained", False),  # FROM SCRATCH
+        "pretrained": bool(hyp.get("pretrained", True)) and not args.scratch,
         "optimizer": hyp.get("optimizer", "SGD"),
         "lr0": hyp.get("lr0", 0.01),
         "lrf": hyp.get("lrf", 0.01),
@@ -159,20 +162,47 @@ def build_train_args(hyp: Dict[str, Any], args: argparse.Namespace, device: Any)
         "project": str(resolve_path(hyp.get("project", "models/trained"))),
         "name": args.name or hyp.get("name", "neuraroads_yolov8m"),
         "exist_ok": args.exist_ok or hyp.get("exist_ok", False),
-        "resume": args.resume,
+        "resume": bool(args.resume),
     }
     return train_args
 
 
+def _trainer_with_val_workers(val_workers: int):
+    """DetectionTrainer whose val loader uses ``val_workers`` processes.
+
+    Ultralytics gives the val loader 2x the train workers. On a 16 GB machine
+    8 train + 16 val worker processes ran out of RAM; capping val separately
+    keeps train throughput without exhausting memory.
+    """
+    from ultralytics.models.yolo.detect import DetectionTrainer
+
+    class _Trainer(DetectionTrainer):
+        def get_dataloader(self, dataset_path, batch_size=16, rank=0, mode="train"):
+            if mode == "train":
+                return super().get_dataloader(dataset_path, batch_size, rank, mode)
+            saved = self.args.workers
+            self.args.workers = max(1, val_workers // 2)  # Ultralytics doubles it
+            try:
+                return super().get_dataloader(dataset_path, batch_size, rank, mode)
+            finally:
+                self.args.workers = saved
+
+    return _Trainer
+
+
 def main() -> int:
     """Parse CLI args, train the model from scratch and report final metrics."""
-    parser = argparse.ArgumentParser(description="Train NeuraRoads YOLOv8 from scratch.")
+    parser = argparse.ArgumentParser(description="Train the NeuraRoads YOLOv8 detector.")
     parser.add_argument("--epochs", type=int, default=None, help="Override epoch count.")
     parser.add_argument("--batch", type=int, default=None, help="Override batch size (-1 = auto).")
     parser.add_argument("--imgsz", type=int, default=None, help="Override image size.")
     parser.add_argument("--device", type=str, default=None, help="'auto', 'cpu', or GPU index.")
     parser.add_argument("--name", type=str, default=None, help="Run name / output dir.")
     parser.add_argument("--arch", type=str, default=None, help="Override architecture (e.g. yolov8n).")
+    parser.add_argument("--data", type=str, default=None,
+                        help="Dataset YAML override (e.g. a copy of the dataset on a faster SSD).")
+    parser.add_argument("--scratch", action="store_true",
+                        help="Random init instead of COCO-pretrained weights.")
     parser.add_argument("--resume", action="store_true", help="Resume the last run.")
     parser.add_argument("--exist-ok", action="store_true", help="Overwrite existing run dir.")
     args = parser.parse_args()
@@ -194,11 +224,28 @@ def main() -> int:
     else:
         device = int(args.device)
 
-    log.info("Training {} FROM SCRATCH (pretrained={}) on device {}.",
-             arch, hyp.get("pretrained", False), device)
+    pretrained = bool(hyp.get("pretrained", True)) and not args.scratch
+    run_name = args.name or hyp.get("name", "neuraroads")
+    if args.resume:
+        last = resolve_path(hyp.get("project", "models/trained")) / run_name / "weights" / "last.pt"
+        log.info("Resuming from {}", last)
+        model = YOLO(str(last))
+    elif pretrained:
+        # COCO-pretrained checkpoint, downloaded once into models/pretrained/.
+        # Ultralytics swaps the 80-class head for a 10-class head; the
+        # backbone/neck weights transfer.
+        ckpt = resolve_path("models/pretrained") / f"{arch}.pt"
+        ckpt.parent.mkdir(parents=True, exist_ok=True)
+        if not ckpt.is_file():
+            from ultralytics.utils.downloads import attempt_download_asset
 
-    # From-scratch: build from the architecture YAML (random init).
-    model = YOLO(f"{arch}.yaml")
+            downloaded = Path(attempt_download_asset(f"{arch}.pt"))
+            downloaded.replace(ckpt)
+        log.info("Training {} from COCO-pretrained weights ({}) on device {}.", arch, ckpt, device)
+        model = YOLO(str(ckpt))
+    else:
+        log.info("Training {} FROM SCRATCH (random init) on device {}.", arch, device)
+        model = YOLO(f"{arch}.yaml")
 
     train_args = build_train_args(hyp, args, device)
     log.info("Dataset: {} | epochs={} | imgsz={} | batch={}",
@@ -209,9 +256,10 @@ def main() -> int:
     attach_progress_callbacks(model, int(train_args["epochs"]))
 
     try:
-        results = model.train(**train_args)
+        trainer = _trainer_with_val_workers(int(hyp.get("val_workers", 2)))
+        results = model.train(trainer=trainer, **train_args)
     except Exception as exc:
-        log.error("Training failed: {}", exc)
+        log.exception("Training failed: {}: {}", type(exc).__name__, exc)
         if "out of memory" in str(exc).lower():
             log.error("CUDA OOM on 6 GB - retry with a smaller --batch (e.g. 8 or 4).")
         return 1

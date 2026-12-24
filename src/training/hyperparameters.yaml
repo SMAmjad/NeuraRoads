@@ -1,30 +1,31 @@
 # =============================================================================
-# NeuraRoads ADAS - YOLOv8 training hyperparameters (FROM SCRATCH)
+# NeuraRoads ADAS - YOLOv8 training hyperparameters (COCO fine-tune)
 # -----------------------------------------------------------------------------
 # Consumed by src/training/train_yolo.py and passed to Ultralytics' trainer.
 # Tuned for: NVIDIA GTX 1660 SUPER (6 GB), 20,000-image dataset, 10 classes,
-# training WITHOUT any pretrained COCO weights.
+# fine-tuned from COCO-pretrained YOLOv8s weights (pretrained: false = scratch).
 #
-# 6 GB VRAM note: yolov8m @ 640 needs a modest batch. `batch: -1` lets
+# 6 GB VRAM note: yolov8s @ 512 fits batch 16 in FP32. `batch: -1` lets
 # Ultralytics auto-pick ~60% VRAM; set an explicit small number if you hit OOM.
 # =============================================================================
 
 # ---- Model / data -----------------------------------------------------------
-architecture: "yolov8m"          # from-scratch backbone (matches model_config)
+architecture: "yolov8s"          # best accuracy/speed fit for a 6 GB GTX 1660 SUPER
 data: "data/annotations/data.yaml"
-pretrained: false                # TRAIN FROM SCRATCH (no COCO weights)
+pretrained: true                 # fine-tune from COCO weights (models/pretrained/yolov8s.pt)
 
 # ---- Core schedule ----------------------------------------------------------
-epochs: 150                      # from-scratch needs many epochs; early-stops via patience
-patience: 30                     # early stopping (epochs without val improvement)
-imgsz: 640
-batch: -1                        # -1 = auto (~60% VRAM). Use 8 if OOM on 6 GB.
-workers: 8                       # dataloader workers (Ryzen 5 5600 = 6c/12t)
+epochs: 60                       # pretrained converges fast; early-stops via patience
+patience: 15                     # early stopping (epochs without val improvement)
+imgsz: 512                       # matches inference imgsz in model_config
+batch: 16                        # -1 = auto (~60% VRAM). Use 8 if OOM on 6 GB.
+workers: 8                       # train dataloader workers (Ryzen 5 5600 = 6c/12t)
+val_workers: 2                   # val loader workers (Ultralytics default 2x workers exhausted 16 GB RAM)
 seed: 42
 deterministic: true
 
 # ---- Optimizer --------------------------------------------------------------
-optimizer: "SGD"                 # SGD is robust for from-scratch YOLO training
+optimizer: "SGD"                 # SGD is robust for YOLO fine-tuning
 lr0: 0.01                        # initial LR
 lrf: 0.01                        # final LR fraction (cosine)
 momentum: 0.937
@@ -48,7 +49,7 @@ save_period: 10                  # checkpoint every N epochs
 val: true
 plots: true
 
-# ---- Data augmentation (strong, good for from-scratch generalisation) -------
+# ---- Data augmentation ------------------------------------------------------
 hsv_h: 0.015
 hsv_s: 0.7
 hsv_v: 0.4
@@ -65,5 +66,5 @@ copy_paste: 0.0
 
 # ---- Output -----------------------------------------------------------------
 project: "models/trained"        # runs saved under models/trained/<name>
-name: "neuraroads_yolov8m"       # best.pt -> models/trained/neuraroads_yolov8m/weights/best.pt
+name: "neuraroads_yolov8s_coco"  # best.pt -> models/trained/neuraroads_yolov8s_coco/weights/best.pt
 exist_ok: false                  # set true to overwrite an existing run dir

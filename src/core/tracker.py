@@ -80,6 +80,26 @@ class TrackedObject:
         }
 
 
+@dataclass
+class _DetBatch:
+    """Minimal Results-like detection batch for Ultralytics trackers.
+
+    Ultralytics >= 8.4 slices the batch with boolean masks (``results[mask]``)
+    and calls ``len(results)``, so a plain namespace is no longer enough.
+    """
+
+    conf: np.ndarray
+    cls: np.ndarray
+    xywh: np.ndarray
+    xyxy: np.ndarray
+
+    def __len__(self) -> int:
+        return len(self.conf)
+
+    def __getitem__(self, idx: Any) -> "_DetBatch":
+        return _DetBatch(self.conf[idx], self.cls[idx], self.xywh[idx], self.xyxy[idx])
+
+
 def _tracker_args(cfg: Dict[str, Any]) -> SimpleNamespace:
     """Build the SimpleNamespace of args Ultralytics trackers expect."""
     return SimpleNamespace(
@@ -119,14 +139,21 @@ class ObjectTracker:
                  self.type, self.frame_rate, self._args.track_buffer)
 
     def _build(self, args: SimpleNamespace, frame_rate: float):
-        """Instantiate the underlying Ultralytics tracker object."""
+        """Instantiate the underlying Ultralytics tracker object.
+
+        Ultralytics >= 8.4 trackers take only ``args`` and use ``track_buffer``
+        directly as the lost-track lifetime in frames. The old API scaled it by
+        ``frame_rate / 30``; we keep that behaviour by scaling it here.
+        """
+        scaled = SimpleNamespace(**vars(args))
+        scaled.track_buffer = max(1, int(round(args.track_buffer * frame_rate / 30.0)))
         if self.type == "botsort":
             from ultralytics.trackers.bot_sort import BOTSORT
 
-            return BOTSORT(args, frame_rate=int(frame_rate))
+            return BOTSORT(scaled)
         from ultralytics.trackers.byte_tracker import BYTETracker
 
-        return BYTETracker(args, frame_rate=int(frame_rate))
+        return BYTETracker(scaled)
 
     def reset(self) -> None:
         """Reset all track state (e.g. between separate videos)."""
@@ -176,7 +203,7 @@ class ObjectTracker:
         else:
             xywh = np.zeros((0, 4), dtype=np.float32)
 
-        results = SimpleNamespace(conf=conf, cls=cls, xywh=xywh, xyxy=xyxy)
+        results = _DetBatch(conf=conf, cls=cls, xywh=xywh, xyxy=xyxy)
         try:
             tracks = self._tracker.update(results, frame)
         except Exception as exc:

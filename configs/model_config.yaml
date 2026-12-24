@@ -14,7 +14,7 @@
 project:
   name: "NeuraRoads ADAS"
   version: "1.0.0"
-  root: "I:/Projects/A.I M.L/NeuraRoads"     # absolute project root
+  root: "E:/AIML/NeuraRoads"                 # informational only; code uses PROJECT_ROOT
   # Device is AUTO-DETECTED at runtime (see device.mode). Never hardcode cuda.
   seed: 42
 
@@ -296,7 +296,8 @@ pipeline:
     enabled: true                   # threaded frame reader + writer
     queue_size: 8
   # If measured FPS drops below this for a sustained period, auto-reduce load
-  # (raise lane_every, shrink imgsz). See src/pipeline/realtime_pipeline.py.
+  # (raise lane/BEV cadence up to every 4th frame, relax again when FPS
+  # recovers). See src/pipeline/realtime_pipeline.py.
   adaptive_quality:
     enabled: true
     min_fps: 25

@@ -1,7 +1,7 @@
 """Export a trained NeuraRoads detector to ONNX / TensorRT for fast inference.
 
 The exported files are written to ``models/weights`` with the names the detector
-config already looks for (``neuraroads_yolov8m.onnx`` / ``.engine``), so the
+config already looks for (``neuraroads_<architecture>.onnx`` / ``.engine``), so the
 inference pipeline picks the fastest available backend automatically.
 
 Usage::
@@ -87,7 +87,7 @@ def main() -> int:
     device = _device_arg(resolve_device(cfg.get("device")) if args.device == "auto" else
                          ("cpu" if args.device == "cpu" else f"cuda:{args.device}"))
     dst_dir = resolve_path("models/weights")
-    stem = f"neuraroads_{cfg['detector'].get('architecture', 'yolov8m')}"
+    stem = f"neuraroads_{cfg['detector'].get('architecture', 'yolov8s')}"
 
     formats = ["onnx", "engine"] if args.format == "both" else [args.format]
     for fmt in formats:

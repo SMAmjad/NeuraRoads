@@ -54,6 +54,8 @@ class Visualizer:
         self.hud = self.cfg.get("hud", {})
         self.icons_dir = resolve_path(self.cfg.get("icons_dir", "data/icons"))
         self._icons: Dict[str, np.ndarray] = {}
+        self._icon_cache: Dict[Tuple[str, int, int], np.ndarray] = {}
+        self._mask_cache: Optional[tuple] = None
         self._load_icons()
 
     # -- asset loading ------------------------------------------------------
@@ -101,7 +103,13 @@ class Visualizer:
         icon = self._icons.get(name)
         if icon is None:
             return
-        resized = cv2.resize(icon, (int(size[0]), int(size[1])), interpolation=cv2.INTER_AREA)
+        key = (name, int(size[0]), int(size[1]))
+        resized = self._icon_cache.get(key)
+        if resized is None:
+            resized = cv2.resize(icon, key[1:], interpolation=cv2.INTER_AREA)
+            if len(self._icon_cache) > 256:  # pulse sizes are few; keep it bounded
+                self._icon_cache.clear()
+            self._icon_cache[key] = resized
         self._overlay_rgba(frame, resized, int(x), int(y), alpha)
 
     def _text(self, frame: np.ndarray, text: str, org: Tuple[int, int],
@@ -155,6 +163,35 @@ class Visualizer:
                            thickness=1, bg=(0, 0, 0))
 
     # -- lanes --------------------------------------------------------------
+    def _prepare_masks(self, drive_mask: Any, lane_mask: Any,
+                       shape: Tuple[int, int]) -> Dict[str, Any]:
+        """Precompute the boolean draw masks once per lane result.
+
+        The pipeline runs lane detection every N frames and passes the SAME mask
+        arrays on the frames in between, so the row band, boolean conversion and
+        dilation are cached by array identity instead of redone every frame.
+        """
+        key = (id(drive_mask), id(lane_mask), shape)
+        if self._mask_cache is not None and self._mask_cache[0] == key:
+            return self._mask_cache[1]
+        out: Dict[str, Any] = {"drive": None, "lane": None}
+        if drive_mask is not None:
+            dm = np.asarray(drive_mask)
+            if dm.shape[:2] == shape:
+                rows = np.where(dm.any(axis=1))[0]
+                if rows.size:
+                    y0, y1 = int(rows[0]), int(rows[-1]) + 1
+                    out["drive"] = (y0, y1, dm[y0:y1] > 0)
+        if lane_mask is not None:
+            lm = np.asarray(lane_mask)
+            if lm.shape[:2] == shape and lm.any():
+                # Dilate the thin mask so the lane lines read clearly.
+                lm = cv2.dilate(lm.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=1)
+                out["lane"] = lm > 0
+        # Keep references to the source arrays so their ids stay unique.
+        self._mask_cache = (key, out, drive_mask, lane_mask)
+        return out
+
     def draw_lanes(self, frame: np.ndarray, lane: Optional[Dict[str, Any]]) -> None:
         """Draw lane lines and shade the drivable area.
 
@@ -170,25 +207,18 @@ class Visualizer:
         # mask. This is the robust primary; the classical polygon path is below.
         drive_mask = lane.get("drive_mask")
         lane_mask = lane.get("lane_mask")
-        if drive_mask is not None:
-            dm = np.asarray(drive_mask)
-            if dm.shape[:2] == frame.shape[:2]:
-                rows = np.where(dm.any(axis=1))[0]
-                if rows.size:
-                    # Blend ONLY the band of rows the drivable area covers (lower
-                    # ~half), uint8 + cv2 (no full-frame copy or float math).
-                    y0, y1 = int(rows[0]), int(rows[-1]) + 1
-                    a = min(0.9, self.lane_fill_alpha + 0.15)
-                    roi = frame[y0:y1]
-                    ov = roi.copy()
-                    ov[dm[y0:y1] > 0] = self.color("drivable")
-                    cv2.addWeighted(ov, a, roi, 1.0 - a, 0.0, roi)
-        if lane_mask is not None:
-            lm = np.asarray(lane_mask)
-            if lm.shape[:2] == frame.shape[:2] and lm.any():
-                # Dilate the thin mask so the lane lines read clearly.
-                lm = cv2.dilate(lm.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=1)
-                frame[lm > 0] = line_col
+        prep = self._prepare_masks(drive_mask, lane_mask, frame.shape[:2])
+        if prep["drive"] is not None:
+            # Blend ONLY the band of rows the drivable area covers (lower ~half),
+            # uint8 + cv2 (no full-frame copy or float math).
+            y0, y1, band = prep["drive"]
+            a = min(0.9, self.lane_fill_alpha + 0.15)
+            roi = frame[y0:y1]
+            ov = roi.copy()
+            ov[band] = self.color("drivable")
+            cv2.addWeighted(ov, a, roi, 1.0 - a, 0.0, roi)
+        if prep["lane"] is not None:
+            frame[prep["lane"]] = line_col
 
         fill = lane.get("fill")
         if fill is not None and len(fill) >= 3:

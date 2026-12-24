@@ -7,7 +7,7 @@ per-class AP with the human-readable class names, so results are reported as
 Usage::
 
     python src/training/validate.py
-    python src/training/validate.py --weights models/trained/neuraroads_yolov8m/weights/best.pt
+    python src/training/validate.py --weights models/trained/neuraroads_yolov8s_coco/weights/best.pt
     python src/training/validate.py --split test
 """
 from __future__ import annotations

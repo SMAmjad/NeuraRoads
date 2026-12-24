@@ -16,6 +16,7 @@ Environment variables:
 from __future__ import annotations
 
 import os
+import threading
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -42,6 +43,7 @@ async def lifespan(app: FastAPI):
     overlay = os.environ.get("NR_OVERLAY") or None
     app.state.allow_no_detector = allow_no_detector
     app.state.overlay = overlay
+    app.state.gpu_lock = threading.Lock()  # serialises GPU / stateful-pipeline access
     log.info("Initialising pipeline (allow_no_detector={}, overlay={})...", allow_no_detector, overlay)
     try:
         app.state.pipeline = NeuraRoadsPipeline(overlay=overlay, allow_no_detector=allow_no_detector,

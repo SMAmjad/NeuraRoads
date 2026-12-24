@@ -28,7 +28,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
-from utils.config_loader import resolve_device, resolve_path
+from utils.config_loader import ort_session, resolve_device, resolve_path
 from utils.logger import get_logger
 
 log = get_logger(__name__)
@@ -160,6 +160,18 @@ class ClassicalLaneDetector:
         self._accum: Optional[np.ndarray] = None
         self._warper: Optional[_Warper] = None
         self._frame_size: Optional[Tuple[int, int]] = None
+        # Coefficient EMA (set by LaneDetector from lane_detector.smoothing).
+        self.fit_alpha: Optional[float] = None
+        self._fits: Dict[str, np.ndarray] = {}
+
+    def _smooth_fit(self, side: str, fit: Optional[np.ndarray]) -> Optional[np.ndarray]:
+        """EMA-blend one side's polynomial with its history (no-op if disabled)."""
+        if fit is None or self.fit_alpha is None:
+            return fit
+        prev = self._fits.get(side)
+        out = fit if prev is None else self.fit_alpha * fit + (1.0 - self.fit_alpha) * prev
+        self._fits[side] = out
+        return out
 
     def _ensure_warper(self, frame_size: Tuple[int, int]) -> _Warper:
         if self._warper is None or self._frame_size != frame_size:
@@ -180,6 +192,7 @@ class ClassicalLaneDetector:
     def reset(self) -> None:
         """Clear temporal accumulation (call between separate videos)."""
         self._accum = None
+        self._fits.clear()
 
     def _binary_mask(self, frame: np.ndarray) -> np.ndarray:
         """Isolate lane MARKINGS via colour, robust to night/rain/faded lines.
@@ -344,6 +357,11 @@ class ClassicalLaneDetector:
         left_fit, right_fit = self._gate_fits(left_fit, right_fit, w, h)
         if left_fit is None and right_fit is None:
             return LaneResult(source="none")
+        # Temporal EMA on the (accepted) polynomial coefficients BEFORE the
+        # drawn lines / fill / ego offset are derived from them, so the
+        # smoothing actually reaches the output (anti-flicker).
+        left_fit = self._smooth_fit("left", left_fit)
+        right_fit = self._smooth_fit("right", right_fit)
         # Only draw the reliable near field; skipping the top of the warped image
         # avoids extrapolating to the horizon where lanes "fly" off the road.
         ploty = np.linspace(self.draw_top_frac * h, h - 1, 30)
@@ -620,13 +638,9 @@ class YOLOPLaneDetector:
         try:
             import onnxruntime as ort
 
-            avail = ort.get_available_providers()
-            want = (["CUDAExecutionProvider", "CPUExecutionProvider"]
-                    if "cuda" in str(self.device) and "CUDAExecutionProvider" in avail
-                    else ["CPUExecutionProvider"])
             so = ort.SessionOptions()
             so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            self._sess = ort.InferenceSession(str(wpath), sess_options=so, providers=want)
+            self._sess = ort_session(wpath, self.device, so)
             self._in_name = self._sess.get_inputs()[0].name
             self.available = True
             log.info("YOLOP lane model loaded ({}) providers={}.", wpath.name,
@@ -791,12 +805,9 @@ class LaneSmoother:
                 return held
             return result
         self._missing = 0
-        # Smooth polynomial coefficients if both present (classical path).
-        if result.left_fit is not None or result.right_fit is not None:
-            self._left = self._ema(self._left, result.left_fit)
-            self._right = self._ema(self._right, result.right_fit)
-            result.left_fit = self._left if self._left is not None else result.left_fit
-            result.right_fit = self._right if self._right is not None else result.right_fit
+        # Coefficient smoothing happens inside ClassicalLaneDetector (before the
+        # drawn geometry is built); YOLOP masks are EMA-smoothed in that class.
+        # Here we only remember the last good lane for dropout bridging.
         self._last = result
         return result
 
@@ -825,6 +836,8 @@ class LaneDetector:
         self.device = device or resolve_device(cfg.get("device"))
         self.classical = ClassicalLaneDetector(lane_cfg.get("classical", {}))
         self.smoother = LaneSmoother(lane_cfg.get("smoothing", {}))
+        if self.smoother.enabled:
+            self.classical.fit_alpha = self.smoother.alpha
         self.curve_min_m = float(lane_cfg.get("smoothing", {}).get("curvature_min_m", 50.0))
         self.deep = None
         if self.mode in ("hybrid", "deep"):
@@ -853,7 +866,12 @@ class LaneDetector:
             result = self.classical.detect(frame)
         if result is None:
             result = LaneResult(source="none")
-        return self.smoother.update(result)
+        out = self.smoother.update(result)
+        if self.smoother._missing > self.smoother.max_missing:
+            # Lane lost for long: forget stale coefficients so the next lane
+            # found is not blended with an old, unrelated one.
+            self.classical._fits.clear()
+        return out
 
     def reset(self) -> None:
         """Reset temporal state (e.g. between videos)."""

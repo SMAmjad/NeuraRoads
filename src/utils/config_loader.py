@@ -218,6 +218,40 @@ def apply_torch_runtime(device_cfg: Dict[str, Any]) -> None:
         log.debug("Could not apply torch runtime flags: {}", exc)
 
 
+def ort_session(model_path: Union[str, Path], device: str, sess_options: Any = None):
+    """Create an onnxruntime session on CUDA when requested, else CPU.
+
+    onnxruntime-gpu needs the CUDA 13 + cuDNN 9 DLLs. The PyTorch cu130 wheel
+    ships exactly those, so torch is imported first to put them on the DLL
+    search path; without it onnxruntime silently falls back to the CPU (~5x
+    slower). A warning is logged if CUDA was wanted but not obtained.
+
+    Args:
+        model_path: Path to the ``.onnx`` file.
+        device: Resolved device string (``"cuda:0"`` / ``"cpu"``).
+        sess_options: Optional ``ort.SessionOptions``.
+
+    Returns:
+        An ``onnxruntime.InferenceSession``.
+    """
+    want_cuda = "cuda" in str(device)
+    if want_cuda:
+        try:
+            import torch  # noqa: F401  - loads the CUDA/cuDNN DLLs for onnxruntime
+        except Exception as exc:
+            log.debug("torch import for ORT CUDA DLLs failed: {}", exc)
+    import onnxruntime as ort
+
+    providers = (["CUDAExecutionProvider", "CPUExecutionProvider"]
+                 if want_cuda and "CUDAExecutionProvider" in ort.get_available_providers()
+                 else ["CPUExecutionProvider"])
+    sess = ort.InferenceSession(str(model_path), sess_options=sess_options, providers=providers)
+    if want_cuda and sess.get_providers()[0] != "CUDAExecutionProvider":
+        log.warning("onnxruntime could not use CUDA for {}; running on CPU (slow). "
+                    "Check the NVIDIA driver and the torch cu130 install.", Path(model_path).name)
+    return sess
+
+
 class ConfigLoader:
     """Convenience object bundling a base config, its overlay and path helpers.
 
